@@ -1,9 +1,6 @@
-import streamlit as st
 import numpy as np
-import plotly.graph_objects as go
-
-st.set_page_config(page_title="Sensor FoV", layout="wide")
-st.title("Sensor FoV")
+import matplotlib.pyplot as plt
+from matplotlib.widgets import Slider
 
 max_range = 4.0
 d_perp = 0.89
@@ -20,10 +17,32 @@ vfov2_deg = 62.8
 half_hfov2_rad = np.radians(hfov2_deg / 2.0)
 half_vfov2_rad = np.radians(vfov2_deg / 2.0)
 
-col_ctrl, col_plot = st.columns([1, 3])
-with col_ctrl:
-    tilt_deg = st.slider("Tilt Angle (°)", 0.0, 60.0, value=initial_tilt_deg, step=1.0)
-    d = st.slider("Object Distance (m)", 0.1, max_range, value=initial_d, step=0.05)
+fig = plt.figure(figsize=(9.5, 9.0), label="Sensor FoV")
+fig.subplots_adjust(bottom=0.32)
+ax = fig.add_subplot(111, projection="3d")
+
+
+def pyramid_profile(s_arr, tan_h, tan_v):
+    yf = np.zeros_like(s_arr)
+    zf = np.zeros_like(s_arr)
+
+    m1 = s_arr <= 1.0
+    m2 = (s_arr > 1.0) & (s_arr <= 2.0)
+    m3 = (s_arr > 2.0) & (s_arr <= 3.0)
+    m4 = s_arr > 3.0
+
+    yf[m1] = -tan_h + 2.0 * tan_h * s_arr[m1]
+    zf[m1] = tan_v
+
+    yf[m2] = tan_h
+    zf[m2] = tan_v - 2.0 * tan_v * (s_arr[m2] - 1.0)
+
+    yf[m3] = tan_h - 2.0 * tan_h * (s_arr[m3] - 2.0)
+    zf[m3] = -tan_v
+
+    yf[m4] = -tan_h
+    zf[m4] = -tan_v + 2.0 * tan_v * (s_arr[m4] - 3.0)
+    return yf, zf
 
 
 def compute_geometries(tilt_deg, d):
@@ -33,8 +52,9 @@ def compute_geometries(tilt_deg, d):
     sensor_height = d_perp * cos_t
     ground_intersection_x = d_perp * sin_t
 
-    r1 = np.linspace(0, max_range, 30)
-    theta1 = np.linspace(0, 2 * np.pi, 30)
+    # Ultrasonic cone (grid kept moderate for smoother WebAssembly updates)
+    r1 = np.linspace(0, max_range, 22)
+    theta1 = np.linspace(0, 2 * np.pi, 24)
     R1, Theta1 = np.meshgrid(r1, theta1)
 
     X_loc1 = R1
@@ -45,7 +65,7 @@ def compute_geometries(tilt_deg, d):
     Y1 = Y_loc1
     Z1 = (X_loc1 * sin_t + Z_loc1 * cos_t) + sensor_height
 
-    theta_rim1 = np.linspace(0, 2 * np.pi, 100)
+    theta_rim1 = np.linspace(0, 2 * np.pi, 90)
     x_rim_loc1 = np.full_like(theta_rim1, max_range)
     y_rim_loc1 = max_range * np.tan(half_hfov1_rad) * np.cos(theta_rim1)
     z_rim_loc1 = max_range * np.tan(half_vfov1_rad) * np.sin(theta_rim1)
@@ -54,7 +74,7 @@ def compute_geometries(tilt_deg, d):
     y_rim1 = y_rim_loc1
     z_rim1 = (x_rim_loc1 * sin_t + z_rim_loc1 * cos_t) + sensor_height
 
-    theta_vals1 = np.linspace(0, 2 * np.pi, 300)
+    theta_vals1 = np.linspace(0, 2 * np.pi, 250)
     denom1 = cos_t - np.tan(half_vfov1_rad) * sin_t * np.sin(theta_vals1)
     valid1 = denom1 > 1e-4
     r_vals1 = np.zeros_like(theta_vals1)
@@ -70,29 +90,14 @@ def compute_geometries(tilt_deg, d):
     else:
         x_int1, y_int1, z_int1 = np.array([]), np.array([]), np.array([])
 
+    # ToF pyramid
     tan_h2 = np.tan(half_hfov2_rad)
     tan_v2 = np.tan(half_vfov2_rad)
 
-    r2 = np.linspace(0, max_range, 30)
-    s2 = np.linspace(0, 4, 80)
+    r2 = np.linspace(0, max_range, 22)
+    s2 = np.linspace(0, 4, 64)
     R2, S2 = np.meshgrid(r2, s2)
-
-    yf2 = np.zeros_like(S2)
-    zf2 = np.zeros_like(S2)
-
-    m1 = S2 <= 1.0
-    m2 = (S2 > 1.0) & (S2 <= 2.0)
-    m3 = (S2 > 2.0) & (S2 <= 3.0)
-    m4 = S2 > 3.0
-
-    yf2[m1] = -tan_h2 + 2 * tan_h2 * S2[m1]
-    zf2[m1] = tan_v2
-    yf2[m2] = tan_h2
-    zf2[m2] = tan_v2 - 2 * tan_v2 * (S2[m2] - 1.0)
-    yf2[m3] = tan_h2 - 2 * tan_h2 * (S2[m3] - 2.0)
-    zf2[m3] = -tan_v2
-    yf2[m4] = -tan_h2
-    zf2[m4] = -tan_v2 + 2 * tan_v2 * (S2[m4] - 3.0)
+    yf2, zf2 = pyramid_profile(S2, tan_h2, tan_v2)
 
     X_loc2 = R2
     Y_loc2 = R2 * yf2
@@ -102,23 +107,8 @@ def compute_geometries(tilt_deg, d):
     Y2 = Y_loc2
     Z2 = (X_loc2 * sin_t + Z_loc2 * cos_t) + sensor_height
 
-    s_rim2 = np.linspace(0, 4, 200)
-    yf_rim2 = np.zeros_like(s_rim2)
-    zf_rim2 = np.zeros_like(s_rim2)
-
-    rm1 = s_rim2 <= 1.0
-    rm2 = (s_rim2 > 1.0) & (s_rim2 <= 2.0)
-    rm3 = (s_rim2 > 2.0) & (s_rim2 <= 3.0)
-    rm4 = s_rim2 > 3.0
-
-    yf_rim2[rm1] = -tan_h2 + 2 * tan_h2 * s_rim2[rm1]
-    zf_rim2[rm1] = tan_v2
-    yf_rim2[rm2] = tan_h2
-    zf_rim2[rm2] = tan_v2 - 2 * tan_v2 * (s_rim2[rm2] - 1.0)
-    yf_rim2[rm3] = tan_h2 - 2 * tan_h2 * (s_rim2[rm3] - 2.0)
-    zf_rim2[rm3] = -tan_v2
-    yf_rim2[rm4] = -tan_h2
-    zf_rim2[rm4] = -tan_v2 + 2 * tan_v2 * (s_rim2[rm4] - 3.0)
+    s_rim2 = np.linspace(0, 4, 180)
+    yf_rim2, zf_rim2 = pyramid_profile(s_rim2, tan_h2, tan_v2)
 
     x_rim_loc2 = np.full_like(s_rim2, max_range)
     y_rim_loc2 = max_range * yf_rim2
@@ -128,23 +118,8 @@ def compute_geometries(tilt_deg, d):
     y_rim2 = y_rim_loc2
     z_rim2 = (x_rim_loc2 * sin_t + z_rim_loc2 * cos_t) + sensor_height
 
-    s_vals2 = np.linspace(0, 4, 400)
-    yf_vals2 = np.zeros_like(s_vals2)
-    zf_vals2 = np.zeros_like(s_vals2)
-
-    vm1 = s_vals2 <= 1.0
-    vm2 = (s_vals2 > 1.0) & (s_vals2 <= 2.0)
-    vm3 = (s_vals2 > 2.0) & (s_vals2 <= 3.0)
-    vm4 = s_vals2 > 3.0
-
-    yf_vals2[vm1] = -tan_h2 + 2 * tan_h2 * s_vals2[vm1]
-    zf_vals2[vm1] = tan_v2
-    yf_vals2[vm2] = tan_h2
-    zf_vals2[vm2] = tan_v2 - 2 * tan_v2 * (s_vals2[vm2] - 1.0)
-    yf_vals2[vm3] = tan_h2 - 2 * tan_h2 * (s_vals2[vm3] - 2.0)
-    zf_vals2[vm3] = -tan_v2
-    yf_vals2[vm4] = -tan_h2
-    zf_vals2[vm4] = -tan_v2 + 2 * tan_v2 * (s_vals2[vm4] - 3.0)
+    s_vals2 = np.linspace(0, 4, 360)
+    yf_vals2, zf_vals2 = pyramid_profile(s_vals2, tan_h2, tan_v2)
 
     denom2 = cos_t - zf_vals2 * sin_t
     valid2 = denom2 > 1e-4
@@ -180,98 +155,127 @@ def compute_geometries(tilt_deg, d):
     }
 
 
-def get_intersection_summary(g):
-    if len(g["y_int1"]) > 0:
-        ym1, yM1 = g["y_int1"].min(), g["y_int1"].max()
-        zm1, zM1 = g["z_int1"].min(), g["z_int1"].max()
-        txt1 = f"US Cone: Y [{ym1:.2f}, {yM1:.2f}]m | Z [{zm1:.2f}, {zM1:.2f}]m"
-    else:
-        txt1 = "US Cone: No Intersection"
+geom = compute_geometries(initial_tilt_deg, initial_d)
 
-    if len(g["y_int2"]) > 0:
-        ym2, yM2 = g["y_int2"].min(), g["y_int2"].max()
-        zm2, zM2 = g["z_int2"].min(), g["z_int2"].max()
-        txt2 = f"ToF Pyramid: Y [{ym2:.2f}, {yM2:.2f}]m | Z [{zm2:.2f}, {zM2:.2f}]m"
-    else:
-        txt2 = "ToF Pyramid: No Intersection"
+surf1 = ax.plot_surface(geom["X1"], geom["Y1"], geom["Z1"], color="cornflowerblue", alpha=0.25, edgecolor="none")
+rim_line1, = ax.plot(geom["x_rim1"], geom["y_rim1"], geom["z_rim1"], color="navy", linestyle="--", linewidth=1.5)
+int_line1, = ax.plot(geom["x_int1"], geom["y_int1"], geom["z_int1"], color="blue", linewidth=2.5)
 
-    return f"{txt1} — {txt2}"
+surf2 = ax.plot_surface(geom["X2"], geom["Y2"], geom["Z2"], color="orchid", alpha=0.25, edgecolor="none")
+rim_line2, = ax.plot(geom["x_rim2"], geom["y_rim2"], geom["z_rim2"], color="purple", linestyle="--", linewidth=1.5)
+int_line2, = ax.plot(geom["x_int2"], geom["y_int2"], geom["z_int2"], color="darkmagenta", linewidth=2.5)
 
-
-geom = compute_geometries(tilt_deg, d)
-st.caption(f"Tilt: {tilt_deg:.1f}° | Object Plane X = {d:.2f}m | {get_intersection_summary(geom)}")
-
-fig = go.Figure()
-
-fig.add_trace(go.Surface(
-    x=geom["X1"], y=geom["Y1"], z=geom["Z1"],
-    name="US Cone", showscale=False, opacity=0.25,
-    colorscale=[[0, "cornflowerblue"], [1, "cornflowerblue"]],
-))
-fig.add_trace(go.Scatter3d(
-    x=geom["x_rim1"], y=geom["y_rim1"], z=geom["z_rim1"],
-    mode="lines", name="US Rim", line=dict(color="navy", width=3, dash="dash"),
-))
-if len(geom["x_int1"]) > 0:
-    fig.add_trace(go.Scatter3d(
-        x=geom["x_int1"], y=geom["y_int1"], z=geom["z_int1"],
-        mode="lines", name="US Intersection", line=dict(color="blue", width=5),
-    ))
-
-fig.add_trace(go.Surface(
-    x=geom["X2"], y=geom["Y2"], z=geom["Z2"],
-    name="ToF Pyramid", showscale=False, opacity=0.25,
-    colorscale=[[0, "orchid"], [1, "orchid"]],
-))
-fig.add_trace(go.Scatter3d(
-    x=geom["x_rim2"], y=geom["y_rim2"], z=geom["z_rim2"],
-    mode="lines", name="ToF Rim", line=dict(color="purple", width=3, dash="dash"),
-))
-if len(geom["x_int2"]) > 0:
-    fig.add_trace(go.Scatter3d(
-        x=geom["x_int2"], y=geom["y_int2"], z=geom["z_int2"],
-        mode="lines", name="ToF Intersection", line=dict(color="darkmagenta", width=5),
-    ))
-
-fig.add_trace(go.Scatter3d(
-    x=[0, geom["ground_intersection_x"]], y=[0, 0], z=[geom["sensor_height"], 0],
-    mode="lines", name="Perpendicular", line=dict(color="saddlebrown", width=4),
-))
-fig.add_trace(go.Scatter3d(
-    x=[0], y=[0], z=[geom["sensor_height"]],
-    mode="markers", name="Sensor", marker=dict(color="crimson", size=7),
-))
+perp_line, = ax.plot(
+    [0, geom["ground_intersection_x"]],
+    [0, 0],
+    [geom["sensor_height"], 0],
+    color="saddlebrown",
+    linestyle="-",
+    linewidth=2.5,
+)
+sensor_scatter = ax.scatter([0], [0], [geom["sensor_height"]], color="crimson", s=120)
 
 gx = np.linspace(0, max(max_range * geom["cos_t"] + 1.0, geom["ground_intersection_x"] + 1.0), 10)
 gy = np.linspace(-max_range * 0.8, max_range * 0.8, 10)
 GX, GY = np.meshgrid(gx, gy)
 GZ = np.zeros_like(GX)
-fig.add_trace(go.Surface(
-    x=GX, y=GY, z=GZ,
-    name="Ground", showscale=False, opacity=0.15,
-    colorscale=[[0, "green"], [1, "green"]],
-))
+ground_surf = ax.plot_surface(GX, GY, GZ, color="green", alpha=0.15, edgecolor="lightgreen")
 
-py = np.linspace(-3.0, 3.0, 20)
-pz = np.linspace(0, 3.5, 20)
+py = np.linspace(-3.0, 3.0, 16)
+pz = np.linspace(0, 3.5, 16)
 PY, PZ = np.meshgrid(py, pz)
-PX = np.full_like(PY, d)
-fig.add_trace(go.Surface(
-    x=PX, y=PY, z=PZ,
-    name="Object Plane", showscale=False, opacity=0.2,
-    colorscale=[[0, "orange"], [1, "orange"]],
-))
+PX = np.full_like(PY, initial_d)
+plane_surf = ax.plot_surface(PX, PY, PZ, color="orange", alpha=0.2, edgecolor="none")
 
-fig.update_layout(
-    height=680,
-    scene=dict(
-        xaxis=dict(title="X Depth (m)", range=[-0.5, max_range + 1.0]),
-        yaxis=dict(title="Y Distance (m)", range=[-2.5, 2.5]),
-        zaxis=dict(title="Z Height (m)", range=[0, 4.0]),
-        aspectmode="manual",
-        aspectratio=dict(x=max_range + 1.5, y=5.0, z=4.0),
-    ),
+
+def get_intersection_text(g):
+    if len(g["y_int1"]) > 0:
+        ym1, yM1 = g["y_int1"].min(), g["y_int1"].max()
+        zm1, zM1 = g["z_int1"].min(), g["z_int1"].max()
+        txt1 = f"US Cone -> Y: [{ym1:.2f}, {yM1:.2f}]m | Z: [{zm1:.2f}, {zM1:.2f}]m"
+    else:
+        txt1 = "US Cone -> No Intersection"
+
+    if len(g["y_int2"]) > 0:
+        ym2, yM2 = g["y_int2"].min(), g["y_int2"].max()
+        zm2, zM2 = g["z_int2"].min(), g["z_int2"].max()
+        txt2 = f"ToF Pyramid -> Y: [{ym2:.2f}, {yM2:.2f}]m | Z: [{zm2:.2f}, {zM2:.2f}]m"
+    else:
+        txt2 = "ToF Pyramid -> No Intersection"
+
+    return f"{txt1}\n{txt2}"
+
+
+title_obj = ax.set_title(
+    f"Sensor FoV (Tilt: {initial_tilt_deg:.1f}°) (X={initial_d:.2f}m)\n" + get_intersection_text(geom),
+    fontsize=9,
+    fontweight="bold",
+    pad=15,
 )
 
-with col_plot:
-    st.plotly_chart(fig, use_container_width=True)
+ax_slider_tilt = fig.add_axes([0.25, 0.14, 0.5, 0.03])
+ax_slider_d = fig.add_axes([0.25, 0.08, 0.5, 0.03])
+
+slider_tilt = Slider(ax_slider_tilt, "Tilt Angle (°)", 0.0, 60.0, color="navy", valinit=initial_tilt_deg, valstep=1.0)
+slider_d = Slider(ax_slider_d, "Object Distance (m)", 0.1, max_range, color="darkorange", valinit=initial_d, valstep=0.05)
+
+
+def update(val):
+    global surf1, surf2, ground_surf, plane_surf
+    tilt_deg = slider_tilt.val
+    d = slider_d.val
+
+    g = compute_geometries(tilt_deg, d)
+
+    surf1.remove()
+    surf2.remove()
+    ground_surf.remove()
+    plane_surf.remove()
+
+    surf1 = ax.plot_surface(g["X1"], g["Y1"], g["Z1"], color="cornflowerblue", alpha=0.25, edgecolor="none")
+    surf2 = ax.plot_surface(g["X2"], g["Y2"], g["Z2"], color="orchid", alpha=0.25, edgecolor="none")
+
+    gx_new = np.linspace(0, max(max_range * g["cos_t"] + 1.0, g["ground_intersection_x"] + 1.0), 10)
+    gy_new = np.linspace(-max_range * 0.8, max_range * 0.8, 10)
+    GX_new, GY_new = np.meshgrid(gx_new, gy_new)
+    GZ_new = np.zeros_like(GX_new)
+    ground_surf = ax.plot_surface(GX_new, GY_new, GZ_new, color="green", alpha=0.15, edgecolor="lightgreen")
+
+    PX_new = np.full_like(PY, d)
+    plane_surf = ax.plot_surface(PX_new, PY, PZ, color="orange", alpha=0.2, edgecolor="none")
+
+    rim_line1.set_data(g["x_rim1"], g["y_rim1"])
+    rim_line1.set_3d_properties(g["z_rim1"])
+
+    int_line1.set_data(g["x_int1"], g["y_int1"])
+    int_line1.set_3d_properties(g["z_int1"])
+
+    rim_line2.set_data(g["x_rim2"], g["y_rim2"])
+    rim_line2.set_3d_properties(g["z_rim2"])
+
+    int_line2.set_data(g["x_int2"], g["y_int2"])
+    int_line2.set_3d_properties(g["z_int2"])
+
+    perp_line.set_data([0, g["ground_intersection_x"]], [0, 0])
+    perp_line.set_3d_properties([g["sensor_height"], 0])
+
+    sensor_scatter._offsets3d = ([0], [0], [g["sensor_height"]])
+
+    title_obj.set_text(f"Sensor FoV (Tilt: {tilt_deg:.1f}°) (X={d:.2f}m)\n" + get_intersection_text(g))
+    fig.canvas.draw_idle()
+
+
+slider_tilt.on_changed(update)
+slider_d.on_changed(update)
+
+ax.set_xlabel("X Depth (m)", labelpad=10)
+ax.set_ylabel("Y Distance (m)", labelpad=10)
+ax.set_zlabel("Z Height (m)", labelpad=10)
+
+ax.set_xlim(-0.5, max_range + 1.0)
+ax.set_ylim(-2.5, 2.5)
+ax.set_zlim(0, 4.0)
+
+ax.set_box_aspect([max_range + 1.5, 5.0, 4.0])
+
+plt.show()
